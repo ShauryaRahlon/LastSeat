@@ -1,8 +1,7 @@
 package main
 
 import (
-	"bus-go/internal/config"
-	"context"
+	DATABASE_URL=postgres://postgres:postgres@localhost:5433/bus_booking?sslmode=disable	"context"
 	"errors"
 	"log"
 	"net/http"
@@ -11,18 +10,40 @@ import (
 	"syscall"
 	"time"
 
+	"bus-go/internal/config"
+	"bus-go/internal/database"
+
 	"github.com/gin-gonic/gin"
 )
 
 func main() {
-
 	cfg := config.Load()
+
+	// Initialize PostgreSQL connection pool
+	dbPool, err := database.NewPostgresPool(context.Background(), cfg.DatabaseURL)
+	if err != nil {
+		log.Fatalf("database init failed: %v", err)
+	}
+	defer dbPool.Close()
+	log.Println("connected to PostgreSQL")
 
 	r := gin.Default()
 
-	r.GET("/health", func(ctx *gin.Context) {
-		ctx.JSON(http.StatusOK, gin.H{
-			"status": "ok",
+	r.GET("/health", func(c *gin.Context) {
+		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
+		defer cancel()
+
+		if err := dbPool.Ping(ctx); err != nil {
+			c.JSON(http.StatusServiceUnavailable, gin.H{
+				"status":   "degraded",
+				"postgres": "down",
+			})
+			return
+		}
+
+		c.JSON(http.StatusOK, gin.H{
+			"status":   "ok",
+			"postgres": "up",
 		})
 	})
 
@@ -32,8 +53,7 @@ func main() {
 	}
 
 	go func() {
-		log.Printf("server starting on some port i dont care: %s", cfg.Port)
-
+		log.Printf("server starting on :%s", cfg.Port)
 		if err := srv.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			log.Fatalf("server failed: %v", err)
 		}
@@ -43,7 +63,8 @@ func main() {
 	signal.Notify(quit, syscall.SIGINT, syscall.SIGTERM)
 	<-quit
 
-	log.Println("Shutting down server")
+	log.Println("shutting down server...")
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
@@ -51,6 +72,5 @@ func main() {
 		log.Fatalf("forced shutdown: %v", err)
 	}
 
-	log.Println("Gracefully exited in GO")
-
+	log.Println("server exited cleanly")
 }
