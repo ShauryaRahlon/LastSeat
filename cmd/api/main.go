@@ -12,6 +12,9 @@ import (
 
 	"bus-go/internal/config"
 	"bus-go/internal/database"
+	"bus-go/internal/handlers"
+	"bus-go/internal/repositories"
+	"bus-go/internal/services"
 
 	"github.com/gin-gonic/gin"
 )
@@ -28,6 +31,15 @@ func main() {
 	log.Println("connected to PostgreSQL")
 
 	r := gin.Default()
+	userRepo := repositories.NewUserRepository(dbPool)
+	authService := services.NewAuthService(userRepo, cfg.JWTSecret)
+	authHandler := handlers.NewAuthHandler(authService)
+
+	authGroup := r.Group("/auth")
+	{
+		authGroup.POST("/register", authHandler.Register)
+		authGroup.POST("/login", authHandler.Login)
+	}
 
 	r.GET("/health", func(c *gin.Context) {
 		ctx, cancel := context.WithTimeout(c.Request.Context(), 2*time.Second)
